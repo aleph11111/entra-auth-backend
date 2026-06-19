@@ -1,1 +1,37 @@
-# Public surface of entra_auth. Filled in by Tasks B1–B4.
+from .claims import extract_display_name, extract_email, has_app_role
+from .dependencies import (
+    AuthDependencies,
+    ResolveUser,
+    UserContext,
+    create_get_current_user,
+)
+from .verifiers import (
+    DevHS256Verifier,
+    OIDCJWKSVerifier,
+    StaticKeysVerifier,
+    TokenVerifier,
+    VerifierConfig,
+    build_verifier,
+    derive_jwks_url,
+    register_test_jwk,
+    reset_test_jwks,
+)
+
+__all__ = [
+    "AuthDependencies",
+    "ResolveUser",
+    "UserContext",
+    "create_get_current_user",
+    "extract_display_name",
+    "extract_email",
+    "has_app_role",
+    "DevHS256Verifier",
+    "OIDCJWKSVerifier",
+    "StaticKeysVerifier",
+    "TokenVerifier",
+    "VerifierConfig",
+    "build_verifier",
+    "derive_jwks_url",
+    "register_test_jwk",
+    "reset_test_jwks",
+]
