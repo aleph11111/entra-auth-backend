@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -40,6 +41,14 @@ class VerifierConfig:
     oidc_test_mode: bool = False
     dev_auth_bypass: bool = False
     dev_auth_secret: str = ""
+    # Entra directory (tenant) IDs allowed to sign in. Non-empty switches to
+    # multi-tenant mode: the token's `tid` selects the verifier and `iss` must be
+    # that tenant's issuer; `oidc_issuer` is then unused.
+    oidc_allowed_tenant_ids: Sequence[str] = ()
+
+
+def entra_issuer(tenant_id: str) -> str:
+    return f"https://login.microsoftonline.com/{tenant_id}/v2.0"
 
 
 def derive_jwks_url(issuer: str) -> str:
@@ -174,8 +183,33 @@ class StaticKeysVerifier:
         )
 
 
+class MultiTenantVerifier:
+    """Picks the verifier by the token's `tid`. The claim is read unverified only to
+    choose from the fixed allowlist; the chosen verifier then checks signature,
+    audience and that `iss` is that tenant's issuer, so a forged `tid` cannot pass."""
+
+    def __init__(self, verifiers: Mapping[str, TokenVerifier]) -> None:
+        self._verifiers = {tid.lower(): v for tid, v in verifiers.items()}
+
+    def verify(self, token: str) -> dict[str, Any]:
+        try:
+            tid = jwt.decode(token, options={"verify_signature": False}).get("tid")
+        except PyJWTError as e:
+            raise _INVALID_TOKEN from e
+        verifier = self._verifiers.get(tid.lower()) if isinstance(tid, str) else None
+        if verifier is None:
+            raise _INVALID_TOKEN
+        return verifier.verify(token)
+
+
 def build_verifier(config: VerifierConfig) -> TokenVerifier:
+    tenants = [t.strip().lower() for t in config.oidc_allowed_tenant_ids if t.strip()]
     if config.oidc_test_mode:
+        if tenants:
+            return MultiTenantVerifier({
+                t: StaticKeysVerifier(entra_issuer(t), config.oidc_audience or "test-audience")
+                for t in tenants
+            })
         return StaticKeysVerifier(
             issuer=config.oidc_issuer or "test-issuer",
             audience=config.oidc_audience or "test-audience",
@@ -189,12 +223,22 @@ def build_verifier(config: VerifierConfig) -> TokenVerifier:
                 detail="Dev auth bypass enabled but DEV_AUTH_SECRET is not set",
             )
         return DevHS256Verifier(secret=config.dev_auth_secret)
-    if not config.oidc_issuer or not config.oidc_audience:
+    if not config.oidc_audience or not (tenants or config.oidc_issuer):
         # Production safety: refuse to mint a verifier with incomplete config.
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Authentication is not configured",
         )
+    if tenants:
+        # Each tenant's own JWKS endpoint, so a key is only trusted for its tenant.
+        return MultiTenantVerifier({
+            t: OIDCJWKSVerifier(
+                issuer=entra_issuer(t),
+                audience=config.oidc_audience,
+                jwks_url=config.oidc_jwks_url or derive_jwks_url(entra_issuer(t)),
+            )
+            for t in tenants
+        })
     jwks_url = config.oidc_jwks_url or derive_jwks_url(config.oidc_issuer)
     return OIDCJWKSVerifier(
         issuer=config.oidc_issuer, audience=config.oidc_audience, jwks_url=jwks_url

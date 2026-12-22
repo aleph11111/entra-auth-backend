@@ -53,10 +53,16 @@ def make_jwt_token(
     kid: str = TEST_KID,
     private_key_pem: str | None = None,
     roles: list[str] | None = None,
+    tid: str | None = None,
+    oid: str | None = None,
 ) -> str:
     payload = {"sub": sub, "email": email, "iss": issuer, "aud": audience}
     if roles is not None:
         payload["roles"] = roles
+    if tid is not None:
+        payload["tid"] = tid
+    if oid is not None:
+        payload["oid"] = oid
     key = private_key_pem if private_key_pem is not None else _PRIVATE_PEM
     return jwt.encode(payload, key, algorithm="RS256", headers={"kid": kid})
 

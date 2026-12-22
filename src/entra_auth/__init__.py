@@ -7,12 +7,14 @@ from .dependencies import (
 )
 from .verifiers import (
     DevHS256Verifier,
+    MultiTenantVerifier,
     OIDCJWKSVerifier,
     StaticKeysVerifier,
     TokenVerifier,
     VerifierConfig,
     build_verifier,
     derive_jwks_url,
+    entra_issuer,
     register_test_jwk,
     reset_test_jwks,
 )
@@ -26,12 +28,14 @@ __all__ = [
     "extract_email",
     "has_app_role",
     "DevHS256Verifier",
+    "MultiTenantVerifier",
     "OIDCJWKSVerifier",
     "StaticKeysVerifier",
     "TokenVerifier",
     "VerifierConfig",
     "build_verifier",
     "derive_jwks_url",
+    "entra_issuer",
     "register_test_jwk",
     "reset_test_jwks",
 ]
