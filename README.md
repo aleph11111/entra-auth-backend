@@ -5,7 +5,7 @@ baseline toolkit. Install by git tag — there is no registry. No DB dependency:
 identity resolution is your app's job.
 
 ```bash
-uv add "git+ssh://git@github.com/aleph11111/entra-auth-backend@v0.1.0"
+uv add "git+ssh://git@github.com/aleph11111/entra-auth-backend@v0.2.0"
 ```
 
 ## Wiring (once)
@@ -47,6 +47,16 @@ require_role = _deps.require_role
 ```
 
 Then per route: `user: UserContext = Depends(require_role("admin", "editor"))`.
+
+## Several Entra tenants (since v0.2.0)
+
+Pass `oidc_allowed_tenant_ids=[...]` (directory IDs) in `VerifierConfig`. The token's
+`tid` must be listed and its `iss` must be `https://login.microsoftonline.com/<tid>/v2.0`;
+anything else is a 401. `oidc_issuer` is then unused, `oidc_audience` stays required.
+Empty keeps the single-issuer behaviour.
+
+With more than one tenant, never match users by email: another tenant's admin can set
+any address. Match on (`tid`, `oid`) in `resolve_user`, and require the app role.
 
 ## The app-owned `resolve_user` + `INITIAL_ADMIN_EMAIL` bootstrap
 

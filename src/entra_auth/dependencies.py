@@ -19,6 +19,11 @@ from .verifiers import TokenVerifier
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+def _resolve(x):
+    """Evaluate x if callable, otherwise return as-is (supports per-request dynamic params)."""
+    return x() if callable(x) else x
+
+
 @dataclass
 class UserContext:
     sub: str | None
@@ -55,8 +60,8 @@ def create_get_current_user(
     get_verifier: Callable[[], TokenVerifier],
     get_session: Callable[..., Any],
     resolve_user: ResolveUser,
-    require_app_role: bool = False,
-    app_role: str = "User",
+    require_app_role: bool | Callable[[], bool] = False,
+    app_role: str | Callable[[], str] = "User",
 ) -> AuthDependencies:
     async def get_current_user(
         credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
@@ -77,7 +82,7 @@ def create_get_current_user(
 
         # Defense-in-depth: checked BEFORE resolve_user so a wrongly-admitted
         # identity is rejected and never JIT-provisioned (ADR-0046).
-        if require_app_role and not has_app_role(payload, app_role):
+        if _resolve(require_app_role) and not has_app_role(payload, _resolve(app_role)):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail=_APP_ROLE_FORBIDDEN_DETAIL
             )

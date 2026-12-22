@@ -8,10 +8,12 @@ from fastapi import HTTPException
 
 from entra_auth.verifiers import (
     DevHS256Verifier,
+    MultiTenantVerifier,
     StaticKeysVerifier,
     VerifierConfig,
     build_verifier,
     derive_jwks_url,
+    entra_issuer,
     register_test_jwk,
     reset_test_jwks,
 )
@@ -111,3 +113,60 @@ def test_build_verifier_unconfigured_prod_fails_closed():
     with pytest.raises(HTTPException) as exc:
         build_verifier(VerifierConfig())  # no issuer/audience, not test/dev
     assert exc.value.status_code == 503
+
+
+# --- multi-tenant (oidc_allowed_tenant_ids) ---------------------------------
+
+TID_A = "11111111-1111-1111-1111-111111111111"
+TID_B = "22222222-2222-2222-2222-222222222222"
+
+
+def _multi(**overrides):
+    register_test_jwk(_public_jwk())
+    return build_verifier(
+        VerifierConfig(oidc_test_mode=True, oidc_audience=TEST_AUDIENCE,
+                       oidc_allowed_tenant_ids=[TID_A, TID_B.upper()], **overrides)
+    )
+
+
+@pytest.mark.parametrize("tid", [TID_A, TID_B])
+def test_multi_tenant_accepts_each_listed_tenant(tid):
+    claims = _multi().verify(_rs256_token(tid=tid, iss=entra_issuer(tid)))
+    assert claims["tid"] == tid
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"tid": "33333333-3333-3333-3333-333333333333",
+         "iss": entra_issuer("33333333-3333-3333-3333-333333333333")},  # unlisted
+        {"tid": TID_A, "iss": entra_issuer(TID_B)},  # iss of another listed tenant
+        {"iss": entra_issuer(TID_A)},  # no tid
+        {"tid": 7, "iss": entra_issuer(TID_A)},
+        {"tid": TID_A, "iss": entra_issuer(TID_A), "aud": "other-app"},
+    ],
+)
+def test_multi_tenant_rejects(claims):
+    with pytest.raises(HTTPException) as e:
+        _multi().verify(_rs256_token(**claims))
+    assert e.value.status_code == 401
+
+
+def test_multi_tenant_rejects_garbage():
+    with pytest.raises(HTTPException) as e:
+        _multi().verify("not.a.token")
+    assert e.value.status_code == 401
+
+
+def test_multi_tenant_production_uses_each_tenants_jwks_and_needs_no_issuer():
+    v = build_verifier(VerifierConfig(oidc_audience="c", oidc_allowed_tenant_ids=[TID_A, TID_B]))
+    assert isinstance(v, MultiTenantVerifier)
+    assert {x._jwks_url for x in v._verifiers.values()} == {
+        f"https://login.microsoftonline.com/{t}/discovery/v2.0/keys" for t in (TID_A, TID_B)
+    }
+
+
+def test_multi_tenant_without_audience_is_503():
+    with pytest.raises(HTTPException) as e:
+        build_verifier(VerifierConfig(oidc_allowed_tenant_ids=[TID_A]))
+    assert e.value.status_code == 503

@@ -169,3 +169,42 @@ async def test_require_role_allows_and_forbids():
     assert ok.status_code == 200
     assert forbidden.status_code == 403
     assert forbidden.json()["detail"]["code"] == "not_authorized"
+
+
+@pytest.mark.asyncio
+async def test_callable_require_app_role_is_re_evaluated_per_request():
+    """Callable require_app_role is read each request — mutating the closure flips the gate."""
+    flag = [False]
+
+    verifier = StaticKeysVerifier(issuer=TEST_ISSUER, audience=TEST_AUDIENCE)
+
+    async def resolve_user(session, email, claims):
+        return UserContext(sub=claims.get("sub"), email=email, tenant_id="t-1", role="admin", user_id="u-1")
+
+    deps = create_get_current_user(
+        get_verifier=lambda: verifier,
+        get_session=fake_get_session,
+        resolve_user=resolve_user,
+        require_app_role=lambda: flag[0],
+        app_role="User",
+    )
+
+    app = FastAPI()
+
+    @app.get("/me")
+    async def me(user: UserContext = Depends(deps.get_current_user)):
+        return {"email": user.email}
+
+    no_role_token = _token(email="norole@b.c")  # token has no roles claim
+
+    async with await _client(app) as c:
+        # Gate off: flag[0]=False → callable returns False → allowed
+        resp1 = await c.get("/me", headers={"Authorization": f"Bearer {no_role_token}"})
+        assert resp1.status_code == 200, f"Expected 200 with gate off, got {resp1.status_code}"
+
+        # Flip gate on at runtime
+        flag[0] = True
+
+        # Gate on: flag[0]=True → callable returns True → token lacks role → 403
+        resp2 = await c.get("/me", headers={"Authorization": f"Bearer {no_role_token}"})
+        assert resp2.status_code == 403, f"Expected 403 with gate on, got {resp2.status_code}"
